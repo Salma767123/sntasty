@@ -4,7 +4,7 @@ import Coupon from "@/models/Coupon";
 import Order from "@/models/Order";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
-import { normalizePhone } from "@/lib/order-contact";
+import { normalizePhone, phoneRegex } from "@/lib/order-contact";
 
 /**
  * POST /api/coupons/validate
@@ -77,26 +77,24 @@ export async function POST(req: Request) {
             { status: 400 },
           );
         }
-      } else if (!guestEmail && guestPhone && normalizePhone(guestPhone).length === 10) {
-        // Guest without email: count past paid orders with this phone and coupon code
-        const guestUsageCount = await Order.countDocuments({
-          "shippingAddress.phone": { $regex: `${normalizePhone(guestPhone)}$` },
-          couponCode: code.toUpperCase().trim(),
-          isPaid: true,
-        });
+      } else {
+        // Guest: count past paid orders with this email OR phone and coupon code,
+        // so a new email with the same phone can't reuse the coupon
+        const email = String(guestEmail || "").toLowerCase().trim();
+        const phone = normalizePhone(guestPhone);
+        const match: any[] = [];
+        if (email) match.push({ "shippingAddress.email": email });
+        if (phone.length === 10) match.push({ "shippingAddress.phone": { $regex: phoneRegex(phone) } });
 
-        if (guestUsageCount >= coupon.perUserLimit) {
+        if (match.length === 0) {
           return NextResponse.json(
-            {
-              error: `This coupon has already been used ${coupon.perUserLimit} time${coupon.perUserLimit > 1 ? "s" : ""} with this phone number`,
-            },
+            { error: "Please enter your phone number before applying this coupon" },
             { status: 400 },
           );
         }
-      } else if (guestEmail) {
-        // Guest user: count past paid orders with this email and coupon code
+
         const guestUsageCount = await Order.countDocuments({
-          "shippingAddress.email": guestEmail.toLowerCase().trim(),
+          $or: match,
           couponCode: code.toUpperCase().trim(),
           isPaid: true,
         });
@@ -104,7 +102,7 @@ export async function POST(req: Request) {
         if (guestUsageCount >= coupon.perUserLimit) {
           return NextResponse.json(
             {
-              error: `This coupon has already been used ${coupon.perUserLimit} time${coupon.perUserLimit > 1 ? "s" : ""} with this email`,
+              error: `This coupon has already been used ${coupon.perUserLimit} time${coupon.perUserLimit > 1 ? "s" : ""} with this phone number or email`,
             },
             { status: 400 },
           );

@@ -6,6 +6,7 @@ import AbandonedCheckout from "@/models/AbandonedCheckout";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import { getWhatsAppConfig, sendWhatsAppTemplate } from "@/lib/whatsapp";
+import { phoneRegex } from "@/lib/order-contact";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -64,7 +65,7 @@ async function handle(req: Request) {
       // Paid since? (matches any paid order for this phone after the checkout started)
       const paid = await Order.exists({
         isPaid: true,
-        "shippingAddress.phone": { $regex: `${rec.phone}$` },
+        "shippingAddress.phone": { $regex: phoneRegex(rec.phone) },
         createdAt: { $gte: rec.createdAt },
       });
       if (paid) {

@@ -8,6 +8,12 @@ export function normalizePhone(phone: unknown): string {
   return String(phone || "").replace(/\D/g, "").slice(-10);
 }
 
+// MongoDB regex matching a stored phone however it was typed
+// ("98765 43210", "+91-9876543210", ...) by its last 10 digits
+export function phoneRegex(phone: unknown): string {
+  return normalizePhone(phone).split("").join("\\D*") + "\\D*$";
+}
+
 // WhatsApp / Meta format: country code + number, digits only
 export function toInternationalPhone(phone: unknown): string {
   const p = normalizePhone(phone);

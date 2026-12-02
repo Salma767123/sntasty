@@ -106,7 +106,9 @@ export default function CheckoutClient({
     cartItems: cartItemsAll,
     cartTotal: cartTotalAll,
     clearCart,
+    replaceCart,
     buyNowItem,
+    setBuyNow,
     clearBuyNow,
   } = useCart();
   // "Buy It Now" (?buynow=1) checks out only that item, leaving the cart untouched
@@ -122,6 +124,61 @@ export default function CheckoutClient({
     ? buyNowItem!.price * buyNowItem!.qty
     : cartTotalAll;
   const finishCheckout = () => (buyNowActive ? clearBuyNow() : clearCart());
+
+  // Refresh saved carts (old browser cart, WhatsApp reminder link, Buy It Now) to
+  // today's prices; drop items that are no longer sold.
+  const priceSyncKey = useRef("");
+  useEffect(() => {
+    const lines = [...cartItemsAll, ...(buyNowItem ? [buyNowItem] : [])];
+    const key = lines.map((i) => `${i._id}|${i.uom}|${i.price}`).join(",");
+    if (!lines.length || key === priceSyncKey.current) return;
+    priceSyncKey.current = key;
+
+    fetch("/api/cart/prices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: lines.map((i) => ({ productId: i._id, uom: i.uom })),
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d?.prices) return;
+        const priceOf = (i: { _id: string; uom?: string }) =>
+          d.prices.find((p: any) => p.productId === i._id && p.uom === i.uom)?.price;
+
+        let changed = false;
+        let removed = 0;
+        const fresh = cartItemsAll.flatMap((i) => {
+          const price = priceOf(i);
+          if (price === null) {
+            removed += 1;
+            return [];
+          }
+          if (typeof price === "number" && price !== i.price) {
+            changed = true;
+            return [{ ...i, price }];
+          }
+          return [i];
+        });
+        if (changed || removed) replaceCart(fresh);
+
+        if (buyNowItem) {
+          const price = priceOf(buyNowItem);
+          if (price === null) {
+            removed += 1;
+            clearBuyNow();
+          } else if (typeof price === "number" && price !== buyNowItem.price) {
+            changed = true;
+            setBuyNow({ ...buyNowItem, price }, buyNowItem.qty);
+          }
+        }
+
+        if (removed) toast.error("Some items are no longer available and were removed.");
+        else if (changed) toast("Prices in your cart were updated to today's prices.");
+      })
+      .catch(() => {});
+  }, [cartItemsAll, buyNowItem, replaceCart, setBuyNow, clearBuyNow]);
 
   // Fire InitiateCheckout once, after the cart has loaded
   const initiateCheckoutSent = useRef(false);
@@ -1516,6 +1573,8 @@ export default function CheckoutClient({
                   <div className="pt-4 border-t border-gray-200 space-y-4">
                     <CouponInput
                       orderAmount={itemsPrice}
+                      guestEmail={!session?.user ? address.email : undefined}
+                      guestPhone={!session?.user ? address.phone : undefined}
                       onApplyCoupon={setAppliedCoupon}
                       onRemoveCoupon={() => setAppliedCoupon(null)}
                       appliedCoupon={appliedCoupon}

@@ -5,6 +5,9 @@ import { Ticket, AlertCircle, CheckCircle, Loader2, X } from "lucide-react";
 
 interface CouponInputProps {
   orderAmount: number;
+  // Guests: used to enforce per-customer coupon limits
+  guestEmail?: string;
+  guestPhone?: string;
   onApplyCoupon: (coupon: {
     code: string;
     type: string;
@@ -26,6 +29,8 @@ interface CouponInputProps {
 
 export default function CouponInput({
   orderAmount,
+  guestEmail,
+  guestPhone,
   onApplyCoupon,
   onRemoveCoupon,
   appliedCoupon,
@@ -48,6 +53,8 @@ export default function CouponInput({
         body: JSON.stringify({
           code: couponCode.trim(),
           orderAmount,
+          guestEmail: guestEmail || undefined,
+          guestPhone: guestPhone || undefined,
         }),
       });
 

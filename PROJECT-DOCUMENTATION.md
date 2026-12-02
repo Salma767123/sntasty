@@ -139,7 +139,7 @@ sai-nandhini/
     │   │   ├── find-place/            ← Google Places findplacefromtext proxy
     │   │   ├── page/                  ← Public legal page content by slug
     │   │   ├── reviews/google/ + google/product/
-    │   │   ├── seed/ + seed-admin/ + seed-orders/   ← Data bootstrapping endpoints
+    │   │   ├── seed/ + seed-orders/   ← Data bootstrapping endpoints
     │   │   └── admin/*                ← 20 admin-only routes (analytics, stats, settings, orders, …)
     │   ├── shop/                      ← Storefront listing + /shop/[slug] PDP (ProductClient)
     │   ├── checkout/                  ← CheckoutClient: address → coupon → Razorpay
@@ -253,14 +253,14 @@ npm run lint          # next lint
 
 Three admin-only seed routes exist (they require an authenticated admin session):
 
-- `GET /api/seed-admin` — creates an admin user + better-auth credential account using env `ADMIN_EMAIL` / `ADMIN_PASSWORD` (defaults `admin@sainandhini.com` / `admin123`). **No session is required for this one** — intended for bootstrap; should be locked down in production.
+- ~~`GET /api/seed-admin`~~ — removed (Dec 2026): it was public and its sha256 password hash could not sign in through better-auth. Create the first admin by signing up normally, then set `role: "admin"` on that user in the `user` collection.
 - `GET /api/seed` — creates default Categories, SubCategories, UOMs and Products (admin session required).
 - `GET /api/seed-orders` — generates demo orders (admin session required).
 
 ### First-run checklist
 
 1. Start MongoDB; set `MONGODB_URI`.
-2. Hit `GET /api/seed-admin` to create the admin user.
+2. Sign up at `/register`, then set `role: "admin"` on that user in the `user` collection.
 3. Log in at `/admin/login`.
 4. Configure brand + SMTP + Razorpay + Google Places keys in **Admin → Global Settings**.
 5. Run `GET /api/seed` to populate sample catalog (optional).
@@ -279,7 +279,7 @@ No `.env.example` / `.env.sample` is present in the repo. The following variable
 | `BETTER_AUTH_URL` | [src/lib/auth.ts:8](src/lib/auth.ts#L8) | Recommended | Base URL better-auth uses for redirects (falls back to `NEXT_PUBLIC_APP_URL`, then `http://localhost:3000`). |
 | `NEXT_PUBLIC_APP_URL` | [src/lib/auth.ts:8](src/lib/auth.ts#L8), [src/lib/auth-client.ts:6](src/lib/auth-client.ts#L6) | Recommended | Client-side base URL for the auth client. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | [src/lib/auth.ts:16-17](src/lib/auth.ts#L16) | Optional | Google OAuth for customer sign-in. |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | [src/app/api/seed-admin/route.ts:26-27](src/app/api/seed-admin/route.ts#L26) | Used only by seeder | Seed admin credentials; default `admin@sainandhini.com` / `admin123`. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | — | Unused | Were read by the removed `/api/seed-admin` route. |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | [src/lib/cloudinary.ts:4-6](src/lib/cloudinary.ts#L4) | **Yes** for image uploads | Cloudinary SDK credentials. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` (or `SMTP_PASSWORD`) | [src/lib/email-service.ts:38-42](src/lib/email-service.ts#L38) | Fallback if DB SMTP is empty | Nodemailer transport settings. |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | [src/app/api/payments/razorpay/route.ts:61-63](src/app/api/payments/razorpay/route.ts#L61), [verify/route.ts:51](src/app/api/payments/verify/route.ts#L51) | Fallback if DB Razorpay is empty | Razorpay API credentials. |
@@ -405,7 +405,6 @@ All routes are Next.js Route Handlers. CORS for cross-origin callers is handled 
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| GET | `/api/seed-admin` | Public | Creates an admin in `user` + `account` collections directly (sha256 hashed password — bypasses better-auth's password hashing). |
 | GET | `/api/seed` | Admin | Seeds categories, subcategories, UOMs and products. |
 | GET | `/api/seed-orders` | Admin | Demo orders. |
 
@@ -749,7 +748,7 @@ Deployment checklist inferred from the code:
 - **No tests.** None at all — any refactor is flying blind.
 - **No README.** Maintainers rely on tribal knowledge; this doc is now the entry point.
 - **Two parallel auth paths.** [src/app/api/auth/register/route.ts](src/app/api/auth/register/route.ts) writes directly to `user` with bcrypt, while the better-auth `[...all]` route does its own signup with scrypt. If both are ever used simultaneously, a user created by the legacy route may not be loggable via better-auth because there is no matching entry in the `account` collection. The `/register` page already uses `authClient.signUp.email` — consider deleting the legacy route.
-- **`/api/seed-admin` is unauthenticated.** It directly inserts an admin into `user` + `account` using sha256 hashing. That hash format differs from better-auth's scrypt — the seeded admin may not be able to sign in via better-auth unless better-auth has been configured to accept sha256 (it isn't). The file comments acknowledge this ("SECURITY: This should be disabled in production or protected") — worth doing.
+- ~~**`/api/seed-admin` is unauthenticated.**~~ Removed in Dec 2026.
 - **`jsonwebtoken` and `shortid` are in dependencies but unused** in the files examined — dead weight that bloats the bundle.
 - **`stripe` in deps** with no code paths. Remove or finish implementing.
 - **Encryption fallback key.** [src/lib/encryption.ts:4](src/lib/encryption.ts#L4) falls back to `"default-encryption-key-change-this"` if `BETTER_AUTH_SECRET` is missing — if this ever happens in production, any secret already stored under a proper key becomes undecryptable after a redeploy. Consider hard-failing on missing env.
