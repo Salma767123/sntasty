@@ -1,14 +1,16 @@
 import { NextResponse } from "next/server";
 import connectDB from "@/lib/mongodb";
 import Order from "@/models/Order";
+import { contactMatchesOrder } from "@/lib/order-contact";
 
 export async function POST(req: Request) {
     try {
         const { orderId, email } = await req.json();
 
+        // `email` holds the email OR phone number used at checkout
         if (!orderId || !email) {
             return NextResponse.json(
-                { error: "Order ID and email are required" },
+                { error: "Order ID and email or phone are required" },
                 { status: 400 }
             );
         }
@@ -47,9 +49,9 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "Order not found" }, { status: 404 });
         }
 
-        // Verify email matches the order
-        if (order.shippingAddress.email.toLowerCase() !== email.toLowerCase()) {
-            console.log(`Email mismatch for order ${cleanOrderId}: provided ${email}, expected ${order.shippingAddress.email}`);
+        // Verify the email or phone matches the order
+        if (!contactMatchesOrder(order.shippingAddress, email)) {
+            console.log(`Contact mismatch for order ${cleanOrderId}`);
             return NextResponse.json({ error: "Unauthorized access" }, { status: 401 });
         }
 

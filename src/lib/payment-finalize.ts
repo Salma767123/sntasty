@@ -171,6 +171,14 @@ export async function releaseInvoiceEmailClaim(orderId: string): Promise<void> {
  * Caller should atomically claim email via claimInvoiceEmail first.
  */
 export async function sendOrderEmails(orderId: string): Promise<void> {
+  // WhatsApp confirmation + Meta Purchase — own idempotency flags, never throws
+  try {
+    const { sendPostPaymentNotifications } = await import("@/lib/order-notifications");
+    await sendPostPaymentNotifications(orderId);
+  } catch (err) {
+    console.error(`[payment-finalize] post-payment notifications failed for ${orderId}:`, err);
+  }
+
   try {
     const populatedOrder = await Order.findById(orderId).populate("user");
     if (!populatedOrder) return;

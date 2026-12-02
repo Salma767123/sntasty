@@ -11,6 +11,7 @@ import {
   invalidateAccessToken,
   generateMerchantOrderId,
 } from "@/lib/phonepe";
+import { getRequestTracking } from "@/lib/meta-capi";
 
 export async function POST(req: Request) {
   let pendingOrderId: string | null = null;
@@ -34,9 +35,9 @@ export async function POST(req: Request) {
     if (!orderData || !orderData.orderItems || orderData.orderItems.length === 0) {
       return NextResponse.json({ error: "Order data with items is required" }, { status: 400 });
     }
-    if (!orderData.shippingAddress?.email || !orderData.shippingAddress?.phone) {
+    if (!orderData.shippingAddress?.phone) {
       return NextResponse.json(
-        { error: "Shipping address requires email and phone" },
+        { error: "Shipping address requires a phone number" },
         { status: 400 },
       );
     }
@@ -119,6 +120,10 @@ export async function POST(req: Request) {
       totalPrice: orderData.totalPrice,
       status: "Pending",
       isPaid: false,
+      metaEventId:
+        typeof orderData.metaEventId === "string" ? orderData.metaEventId.slice(0, 100) : undefined,
+      metaTracking: getRequestTracking(req),
+      whatsappOptIn: orderData.whatsappOptIn === true,
       paymentResult: {
         id: merchantOrderId,
         status: "initiated",

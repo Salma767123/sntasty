@@ -7,6 +7,10 @@ import ProductGallery from "@/components/pdp/ProductGallery";
 import TrustBadges from "@/components/pdp/TrustBadges";
 import RelatedProducts from "@/components/pdp/RelatedProducts";
 import ProductGoogleReviews from "@/components/pdp/ProductGoogleReviews";
+import GoogleRatingBadge from "@/components/pdp/GoogleRatingBadge";
+import ShippingEstimate from "@/components/ShippingEstimate";
+import PaymentLogos from "@/components/PaymentLogos";
+import { trackPixel } from "@/lib/fbpixel";
 import {
   Star,
   ShoppingCart,
@@ -33,14 +37,24 @@ import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { authClient } from "@/lib/auth-client";
 
-
+// Smallest pack first: variants sorted by price ascending, so the default
+// selection matches the "from" price shown on the shop grid.
+function sortVariants(product: any) {
+  if (!product?.variants?.length) return product;
+  return {
+    ...product,
+    variants: [...product.variants].sort(
+      (a: any, b: any) => (Number(a.price) || 0) - (Number(b.price) || 0),
+    ),
+  };
+}
 
 export default function ProductClient({
   product: initialProduct,
 }: {
   product: any;
 }) {
-  const [product] = useState<any>(initialProduct);
+  const [product] = useState<any>(() => sortVariants(initialProduct));
   const [qty, setQty] = useState(1);
   const [selectedVariant, setSelectedVariant] = useState<any>(null);
   const [price, setPrice] = useState(0);
@@ -50,32 +64,36 @@ export default function ProductClient({
     "idle" | "checking" | "valid" | "invalid"
   >("idle");
   const [deliveryDate, setDeliveryDate] = useState<string>("");
-  const { addToCart } = useCart();
+  const { addToCart, setBuyNow } = useCart();
   const router = useRouter();
   const { data: session } = authClient.useSession();
 
   useEffect(() => {
     if (product) {
+      let defaultPrice = product.price;
       if (product.variants && product.variants.length > 0) {
-        // Find first in-stock variant if managing inventory
-        const firstAvailable =
-          product.variants.find((v: any) => v.stock > 0) || product.variants[0];
-        setSelectedVariant(firstAvailable);
-        setPrice(firstAvailable.price);
-      } else {
-        setPrice(product.price);
+        // Default to the smallest pack (variants are sorted by price)
+        const smallest = product.variants[0];
+        setSelectedVariant(smallest);
+        defaultPrice = smallest.price;
       }
+      setPrice(defaultPrice);
 
+      trackPixel("ViewContent", {
+        content_ids: [product._id],
+        content_name: product.name,
+        content_type: "product",
+        value: Number(defaultPrice) || 0,
+        currency: "INR",
+      });
     }
   }, [product]);
 
+  // Buy It Now checks out only this item — it does not touch the cart
   const handleBuyNow = () => {
-    if (session?.user?.role === "admin") {
-      toast.error("Admin cannot make orders");
-      return;
+    if (setBuyNow({ ...product, price: price, uom: currentUom }, qty)) {
+      router.push("/checkout?buynow=1");
     }
-    addToCart({ ...product, price: price, uom: currentUom }, qty);
-    router.push("/checkout");
   };
 
   if (!product)
@@ -185,6 +203,9 @@ export default function ProductClient({
                 )}
               </div>
               <p className="text-xs text-gray-600">Inclusive of all taxes</p>
+              <div className="mt-3">
+                <GoogleRatingBadge />
+              </div>
             </div>
 
             {/* Variant Selection */}
@@ -271,6 +292,9 @@ export default function ProductClient({
                 <Zap size={18} fill={isOutOfStock ? "gray" : "white"} />
                 {isOutOfStock ? "Out of Stock" : "Buy It Now"}
               </button>
+
+              <ShippingEstimate items={[{ uom: currentUom, qty }]} />
+              <PaymentLogos />
             </div>
 
             {/* Social Proof */}
@@ -280,24 +304,24 @@ export default function ProductClient({
               <div className="grid grid-cols-2 gap-4">
                 {[
                   {
-                    icon: Leaf,
-                    label: "100% Organic",
-                    sublabel: "Certified ingredients",
-                  },
-                  {
                     icon: ChefHat,
                     label: "Handmade",
                     sublabel: "Crafted with care",
                   },
                   {
                     icon: Truck,
-                    label: "Free Delivery",
-                    sublabel: "On select locations",
+                    label: "Ships Across India",
+                    sublabel: "1–5 days, by location",
                   },
                   {
                     icon: Award,
                     label: "Premium Quality",
                     sublabel: "Best in class",
+                  },
+                  {
+                    icon: CheckCircle2,
+                    label: "Secure Payment",
+                    sublabel: "UPI, cards & net banking",
                   },
                 ].map((item, i) => (
                   <div key={i} className="flex items-start gap-3">
@@ -333,7 +357,7 @@ export default function ProductClient({
               <div className="prose prose-sm max-w-none">
                 <p className="text-gray-700 leading-relaxed text-base">
                   {product.description ||
-                    "Our artisanal bakes are more than just food; they're a celebration of heritage and health. Every ingredient is scrutinized to ensure it meets our strict organic standards. Handcrafted with love and baked fresh daily to bring you the authentic taste of traditional recipes."}
+                    "Our artisanal bakes are more than just food; they're a celebration of heritage and taste. Handcrafted with love in small batches to bring you the authentic taste of traditional recipes."}
                 </p>
               </div>
 
@@ -345,11 +369,10 @@ export default function ProductClient({
                   </div>
                   <div>
                     <h4 className="font-bold text-sm text-primary-dark mb-1">
-                      100% Organic
+                      Traditional Recipes
                     </h4>
                     <p className="text-xs text-gray-600">
-                      Sourced from certified local farmers using traditional
-                      methods
+                      Made the traditional way with quality ingredients
                     </p>
                   </div>
                 </div>
@@ -359,10 +382,10 @@ export default function ProductClient({
                   </div>
                   <div>
                     <h4 className="font-bold text-sm text-primary-dark mb-1">
-                      Fresh Daily
+                      Made Fresh
                     </h4>
                     <p className="text-xs text-gray-600">
-                      Baked fresh every morning, delivered the same day
+                      Made in small batches and shipped in 1–5 days
                     </p>
                   </div>
                 </div>

@@ -74,6 +74,11 @@ export const sendOrderConfirmationEmail = async (
   invoicePDFBuffer: Buffer | Uint8Array | null,
 ) => {
   try {
+    // Email is optional at checkout — phone-only customers get WhatsApp instead
+    if (!order.shippingAddress?.email) {
+      return { success: false, message: "Customer has no email" };
+    }
+
     // Get email configuration (exact ref repo pattern)
     const emailConfig = await getEmailConfig();
 
@@ -132,6 +137,9 @@ export const sendOrderConfirmationEmail = async (
  */
 export const sendStatusUpdateEmail = async (order: any) => {
   try {
+    if (!order.shippingAddress?.email) {
+      return { success: false, message: "Customer has no email" };
+    }
     const emailConfig = await getEmailConfig();
 
     if (!emailConfig.host || !emailConfig.auth.user || !emailConfig.auth.pass) {

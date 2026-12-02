@@ -131,10 +131,10 @@ export default function TrackOrderClient() {
                             <FormError message={fieldErrors.orderId} />
                         </div>
                         <div className="md:col-span-2">
-                            <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest ml-1 mb-2 block">Email Address</label>
+                            <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest ml-1 mb-2 block">Email or Phone</label>
                             <input
-                                type="email"
-                                placeholder="your@email.com"
+                                type="text"
+                                placeholder="your@email.com or 10-digit phone"
                                 value={email}
                                 onChange={(e) => { setEmail(e.target.value); setFieldErrors(prev => ({ ...prev, email: "" })); }}
                                 className={`w-full bg-gray-50 border-2 ${fieldErrors.email ? "border-red-300" : "border-transparent"} focus:border-primary/20 focus:bg-white rounded-xl px-4 py-3 outline-none transition-all text-sm font-medium`}
@@ -164,7 +164,7 @@ export default function TrackOrderClient() {
                         >
                             <AlertCircle size={48} className="text-gray-300 mx-auto mb-4" />
                             <h3 className="text-xl font-bold text-primary-dark">No Order Found</h3>
-                            <p className="text-gray-400 mt-2">Please double check your Order ID and Email address.</p>
+                            <p className="text-gray-400 mt-2">Please double check your Order ID and the email or phone number you ordered with.</p>
                         </motion.div>
                     )}
 

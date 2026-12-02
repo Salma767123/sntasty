@@ -16,6 +16,7 @@ import {
   sendOrderEmails,
   releaseInvoiceEmailClaim,
 } from "@/lib/payment-finalize";
+import { getRequestTracking } from "@/lib/meta-capi";
 
 // Helper: get decrypted payment config from DB (exact ref repo pattern)
 async function getDecryptedPaymentConfig() {
@@ -99,6 +100,9 @@ export async function POST(req: Request) {
       couponCode,
       discount,
       customerId,
+      totalWeight,
+      metaEventId,
+      whatsappOptIn,
     } = orderData;
 
     if (!orderItems || orderItems.length === 0) {
@@ -138,6 +142,10 @@ export async function POST(req: Request) {
       couponCode: couponCode || null,
       discount: discount || 0,
       totalPrice,
+      totalWeight: totalWeight || 0,
+      metaEventId: typeof metaEventId === "string" ? metaEventId.slice(0, 100) : undefined,
+      metaTracking: getRequestTracking(req),
+      whatsappOptIn: whatsappOptIn === true,
       status: "Pending",
       isPaid: true,
       paidAt: new Date(),

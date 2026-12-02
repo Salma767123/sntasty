@@ -63,8 +63,18 @@ export const corporateEnquirySchema = z.object({
 
 export const checkoutSchema = z.object({
   fullName: z.string().min(1, "Full name is required"),
-  email: emailField,
-  phone: phoneField,
+  email: z
+    .string()
+    .trim()
+    .refine((v) => v === "" || z.string().email().safeParse(v).success, {
+      message: "Please enter a valid email address",
+    }),
+  phone: z
+    .string()
+    .min(1, "Phone number is required")
+    .refine((v) => /^[6-9]\d{9}$/.test(v.replace(/\D/g, "").slice(-10)) && v.replace(/\D/g, "").length >= 10, {
+      message: "Please enter a valid 10-digit mobile number",
+    }),
   street: z.string().min(1, "Street address is required"),
   city: z.string().min(1, "City is required"),
   pincode: pincodeField,
@@ -83,7 +93,18 @@ export const passwordResetSchema = z
 
 export const orderTrackSchema = z.object({
   orderId: z.string().min(1, "Order ID is required"),
-  email: emailField,
+  // Email or the 10-digit phone number used at checkout
+  email: z
+    .string()
+    .trim()
+    .min(1, "Email or phone number is required")
+    .refine(
+      (v) =>
+        v.includes("@")
+          ? z.string().email().safeParse(v).success
+          : /^\d{10}$/.test(v.replace(/\D/g, "").slice(-10)),
+      { message: "Enter a valid email or 10-digit phone number" },
+    ),
 });
 
 export const reviewSchema = z.object({

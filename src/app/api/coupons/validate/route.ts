@@ -4,6 +4,7 @@ import Coupon from "@/models/Coupon";
 import Order from "@/models/Order";
 import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
+import { normalizePhone } from "@/lib/order-contact";
 
 /**
  * POST /api/coupons/validate
@@ -12,7 +13,7 @@ import { headers } from "next/headers";
  */
 export async function POST(req: Request) {
   try {
-    const { code, orderAmount, guestEmail } = await req.json();
+    const { code, orderAmount, guestEmail, guestPhone } = await req.json();
 
     if (!code || orderAmount === undefined) {
       return NextResponse.json(
@@ -72,6 +73,22 @@ export async function POST(req: Request) {
           return NextResponse.json(
             {
               error: `You have already used this coupon ${coupon.perUserLimit} time${coupon.perUserLimit > 1 ? "s" : ""}`,
+            },
+            { status: 400 },
+          );
+        }
+      } else if (!guestEmail && guestPhone && normalizePhone(guestPhone).length === 10) {
+        // Guest without email: count past paid orders with this phone and coupon code
+        const guestUsageCount = await Order.countDocuments({
+          "shippingAddress.phone": { $regex: `${normalizePhone(guestPhone)}$` },
+          couponCode: code.toUpperCase().trim(),
+          isPaid: true,
+        });
+
+        if (guestUsageCount >= coupon.perUserLimit) {
+          return NextResponse.json(
+            {
+              error: `This coupon has already been used ${coupon.perUserLimit} time${coupon.perUserLimit > 1 ? "s" : ""} with this phone number`,
             },
             { status: 400 },
           );

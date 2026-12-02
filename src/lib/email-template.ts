@@ -41,6 +41,7 @@ export interface ShippingAddress {
   city: string;
   pincode: string;
   email: string;
+  phone?: string;
   state?: string;
 }
 
@@ -835,7 +836,7 @@ export function getEmailTemplate(
   const domain = resolved.domain;
   const orderUrl = order.user
     ? `${domain}/orders`
-    : `${domain}/track?orderId=${order._id.toString()}&email=${encodeURIComponent(order.shippingAddress.email)}`;
+    : `${domain}/track?orderId=${order._id.toString()}&email=${encodeURIComponent(order.shippingAddress.email || order.shippingAddress.phone || "")}`;
 
   const cfg = buildStatusConfig(
     order.status,

@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCart } from "@/context/CartContext";
+import ShippingEstimate from "@/components/ShippingEstimate";
+import PaymentLogos from "@/components/PaymentLogos";
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -177,16 +179,17 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
                       Shipping
                     </span>
                     <span className="text-xs text-accent font-semibold">
-                      At Checkout
+                      By state
                     </span>
                   </div>
+                  <ShippingEstimate items={cartItems} className="-mt-1" />
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-gray-600 flex items-center gap-2">
                       <Tag size={16} className="text-gray-400" />
                       Taxes
                     </span>
-                    <span className="text-xs text-accent font-semibold">
-                      At Checkout
+                    <span className="text-xs text-gray-500 font-semibold">
+                      Included
                     </span>
                   </div>
                   <div className="h-px bg-gradient-to-r from-transparent via-gray-300 to-transparent my-4" />
@@ -212,9 +215,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
                     className="group-hover:translate-x-1 transition-transform"
                   />
                 </Link>
-                <p className="text-center text-xs text-gray-500 mt-3">
-                  Shipping & taxes calculated at checkout
-                </p>
+                <PaymentLogos className="mt-4" />
               </div>
             )}
           </motion.div>

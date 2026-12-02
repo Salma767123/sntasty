@@ -4,10 +4,10 @@ import { Leaf, ShieldCheck, Zap, Truck } from "lucide-react";
 
 export default function TrustBadges() {
     const badges = [
-        { icon: Leaf, label: "100% Organic", desc: "Certified ingredients", color: "green" },
+        { icon: Leaf, label: "Traditional Recipes", desc: "Quality ingredients", color: "green" },
         { icon: ShieldCheck, label: "Preservative Free", desc: "Pure & natural", color: "blue" },
-        { icon: Zap, label: "Freshly Baked", desc: "Made daily", color: "yellow" },
-        { icon: Truck, label: "Same Day Delivery", desc: "Fast & reliable", color: "purple" }
+        { icon: Zap, label: "Freshly Made", desc: "Small batches", color: "yellow" },
+        { icon: Truck, label: "Ships Across India", desc: "1–5 days by location", color: "purple" }
     ];
 
     const colorClasses = {

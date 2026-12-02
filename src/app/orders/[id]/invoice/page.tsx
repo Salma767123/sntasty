@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import connectDB from "@/lib/mongodb";
 import Order from "@/models/Order";
 import InvoiceClient from "./InvoiceClient";
+import { contactMatchesOrder } from "@/lib/order-contact";
 
 export const metadata = {
   title: "Invoice | Sai Nandhini",
@@ -46,10 +47,8 @@ export default async function InvoicePage(props: {
   const isOrderOwner = order.user && session && order.user.toString() === session.user.id;
   const isGuestOrder = !order.user;
   const emailParam = typeof searchParams.email === "string" ? searchParams.email.trim().toLowerCase() : null;
-  const isEmailVerified =
-    emailParam &&
-    order.shippingAddress &&
-    (order.shippingAddress as any).email?.trim().toLowerCase() === emailParam;
+  // email param may be the order's email or phone (track page flow)
+  const isEmailVerified = contactMatchesOrder(order.shippingAddress as any, emailParam);
 
   if (!isAdmin && !isOrderOwner && !isGuestOrder && !isEmailVerified) {
     return (

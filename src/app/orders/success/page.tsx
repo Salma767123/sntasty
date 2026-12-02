@@ -6,9 +6,29 @@ import { motion } from "framer-motion";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { authClient } from "@/lib/auth-client";
+import { useEffect } from "react";
+import { takePendingPurchase, trackPixel } from "@/lib/fbpixel";
 
 export default function SuccessPage() {
     const { data: session } = authClient.useSession();
+
+    // Purchase fires only here, after payment is confirmed; the pending record is
+    // removed once read so a page refresh doesn't count the order twice.
+    useEffect(() => {
+        const purchase = takePendingPurchase();
+        if (!purchase) return;
+        trackPixel(
+            "Purchase",
+            {
+                content_ids: purchase.contentIds,
+                content_type: "product",
+                num_items: purchase.numItems,
+                value: purchase.value,
+                currency: "INR",
+            },
+            purchase.eventID,
+        );
+    }, []);
 
     return (
         <main className="min-h-screen bg-white">

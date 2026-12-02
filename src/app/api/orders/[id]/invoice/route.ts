@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { headers } from "next/headers";
 import connectDB from "@/lib/mongodb";
 import Order from "@/models/Order";
+import { contactMatchesOrder } from "@/lib/order-contact";
 
 export async function GET(
   request: NextRequest,
@@ -30,9 +31,8 @@ export async function GET(
     const isOrderOwner =
       order.user && session && (order.user as any).toString() === session.user.id;
     const isGuestOrder = !order.user;
-    const isEmailVerified =
-      emailParam &&
-      (order.shippingAddress as any)?.email?.trim().toLowerCase() === emailParam;
+    // email param may be the order's email or phone (track page flow)
+    const isEmailVerified = contactMatchesOrder(order.shippingAddress as any, emailParam);
 
     if (!isAdmin && !isOrderOwner && !isGuestOrder && !isEmailVerified) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

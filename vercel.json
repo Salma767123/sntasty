@@ -3,6 +3,10 @@
     {
       "path": "/api/cron/reconcile-phonepe",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/abandoned-checkout",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

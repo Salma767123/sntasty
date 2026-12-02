@@ -26,6 +26,8 @@ import {
   Receipt,
   AlertCircle,
   Code,
+  MessageCircle,
+  CheckCircle2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
@@ -39,6 +41,7 @@ const TABS = [
   { id: "seo", label: "SEO & Metadata", icon: Search },
   { id: "reviews", label: "Google Reviews", icon: MessageSquare },
   { id: "tracking", label: "Tracking Codes", icon: Code },
+  { id: "meta", label: "Meta Business", icon: MessageCircle },
 ];
 
 // Reusable card wrapper
@@ -161,6 +164,316 @@ function ToggleSwitch({
   );
 }
 
+// Settings → Meta Business: WhatsApp Cloud API + Conversions API credentials
+function MetaBusinessTab({
+  settings,
+  setSettings,
+  saving,
+  onSave,
+}: {
+  settings: any;
+  setSettings: React.Dispatch<React.SetStateAction<any>>;
+  saving: boolean;
+  onSave: () => void;
+}) {
+  const wa = settings.whatsapp || {};
+  const capi = settings.metaCapi || {};
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testPhone, setTestPhone] = useState("");
+  const [showWaToken, setShowWaToken] = useState(false);
+  const [showCapiToken, setShowCapiToken] = useState(false);
+
+  // Functional updates so quick successive changes never overwrite each other
+  const setWa = (patch: any) =>
+    setSettings((prev: any) => ({
+      ...prev,
+      whatsapp: { ...(prev.whatsapp || {}), ...patch },
+    }));
+  const setWaTemplate = (
+    key: "orderConfirmation" | "abandonedCheckout",
+    patch: any,
+  ) =>
+    setSettings((prev: any) => ({
+      ...prev,
+      whatsapp: {
+        ...(prev.whatsapp || {}),
+        [key]: { ...(prev.whatsapp?.[key] || {}), ...patch },
+      },
+    }));
+  const setCapi = (patch: any) =>
+    setSettings((prev: any) => ({
+      ...prev,
+      metaCapi: { ...(prev.metaCapi || {}), ...patch },
+    }));
+
+  const runAction = async (action: string, extra: any = {}) => {
+    setBusy(action);
+    setResult(null);
+    try {
+      const res = await fetch("/api/admin/meta", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...extra }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Request failed");
+      let text = "Done";
+      if (action === "test-whatsapp")
+        text = `Connected: ${d.phone.verifiedName || ""} (${d.phone.displayPhoneNumber || ""})`;
+      if (action === "test-capi")
+        text = `Connected to pixel ${d.pixel.name || ""} (${d.pixel.id})`;
+      if (action === "template-status")
+        text = d.templates.map((t: any) => `${t.name}: ${t.status}`).join(" · ");
+      if (action === "create-templates")
+        text = d.results
+          .map((r: any) => `${r.name}: ${r.ok ? r.status || "submitted" : r.error}`)
+          .join(" · ");
+      if (action === "send-test") text = "Test message sent";
+      setResult({ ok: d.ok !== false, text });
+    } catch (e: any) {
+      setResult({ ok: false, text: e.message });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const actionButton = (action: string, label: string, extra?: any) => (
+    <button
+      type="button"
+      onClick={() => runAction(action, extra)}
+      disabled={!!busy}
+      className="px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-xs font-bold text-primary-dark hover:border-primary/40 disabled:opacity-50 flex items-center gap-2"
+    >
+      {busy === action && <Loader2 size={14} className="animate-spin" />}
+      {label}
+    </button>
+  );
+
+  const templates = [
+    {
+      key: "orderConfirmation" as const,
+      label: "Order confirmation template",
+      fallback: "sn_order_confirmation",
+      description: "Sent once after payment is confirmed",
+    },
+    {
+      key: "abandonedCheckout" as const,
+      label: "Checkout reminder template",
+      fallback: "sn_checkout_reminder",
+      description: "Sent once if the customer does not pay",
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <SettingsCard>
+        <CardHeader
+          icon={<MessageCircle size={20} />}
+          title="WhatsApp (Meta Business)"
+          description="Order confirmations and abandoned-checkout reminders via the WhatsApp Cloud API"
+        />
+        <div className="space-y-6">
+          <ToggleSwitch
+            checked={!!wa.enabled}
+            onChange={() => setWa({ enabled: !wa.enabled })}
+            label="Enable WhatsApp messages"
+            description="Messages go only to customers who tick “updates on WhatsApp” at checkout"
+          />
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div>
+              <FieldLabel>WhatsApp Business Account ID</FieldLabel>
+              <input
+                className={INPUT_CLASS}
+                value={wa.businessAccountId || ""}
+                onChange={(e) => setWa({ businessAccountId: e.target.value.trim() })}
+                placeholder="e.g. 102345678901234"
+              />
+            </div>
+            <div>
+              <FieldLabel>Phone Number ID</FieldLabel>
+              <input
+                className={INPUT_CLASS}
+                value={wa.phoneNumberId || ""}
+                onChange={(e) => setWa({ phoneNumberId: e.target.value.trim() })}
+                placeholder="e.g. 109876543210987"
+              />
+            </div>
+          </div>
+
+          <div>
+            <FieldLabel>Permanent Access Token (System User)</FieldLabel>
+            <div className="relative">
+              <input
+                type={showWaToken ? "text" : "password"}
+                className={`${INPUT_CLASS} pr-12`}
+                value={wa.accessToken || ""}
+                onChange={(e) => setWa({ accessToken: e.target.value })}
+                placeholder="EAAG..."
+              />
+              <button
+                type="button"
+                onClick={() => setShowWaToken(!showWaToken)}
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                {showWaToken ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {templates.map((t) => (
+              <div key={t.key} className="rounded-xl border border-gray-100 p-4 space-y-3">
+                <ToggleSwitch
+                  checked={wa[t.key]?.enabled !== false}
+                  onChange={() =>
+                    setWaTemplate(t.key, { enabled: wa[t.key]?.enabled === false })
+                  }
+                  label={t.label}
+                  description={t.description}
+                />
+                <div className="grid grid-cols-3 gap-3">
+                  <input
+                    className={`${INPUT_CLASS} col-span-2`}
+                    value={wa[t.key]?.templateName ?? t.fallback}
+                    onChange={(e) =>
+                      setWaTemplate(t.key, { templateName: e.target.value.trim() })
+                    }
+                    placeholder={t.fallback}
+                    aria-label={`${t.label} name`}
+                  />
+                  <input
+                    className={INPUT_CLASS}
+                    value={wa[t.key]?.language ?? "en"}
+                    onChange={(e) =>
+                      setWaTemplate(t.key, { language: e.target.value.trim() })
+                    }
+                    placeholder="en"
+                    aria-label={`${t.label} language`}
+                  />
+                </div>
+                {t.key === "abandonedCheckout" && (
+                  <label className="flex items-center gap-3 text-xs text-gray-600">
+                    Send after
+                    <input
+                      type="number"
+                      min={15}
+                      className={`${INPUT_CLASS} w-24`}
+                      value={wa.abandonedCheckout?.delayMinutes ?? 60}
+                      onChange={(e) =>
+                        setWaTemplate("abandonedCheckout", {
+                          delayMinutes: Math.max(15, Number(e.target.value) || 60),
+                        })
+                      }
+                    />
+                    minutes
+                  </label>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-gray-50 rounded-xl p-4 space-y-3">
+            <p className="text-xs text-gray-500">
+              Save first. Then test the connection, create the two templates in your
+              WhatsApp account (Meta reviews them, usually within a few hours) and
+              check their status. Messages start once both show APPROVED.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {actionButton("test-whatsapp", "Test connection")}
+              {actionButton("create-templates", "Create templates")}
+              {actionButton("template-status", "Template status")}
+            </div>
+            <div className="flex flex-wrap gap-2 items-center">
+              <input
+                className={`${INPUT_CLASS} max-w-[220px]`}
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+                placeholder="10-digit phone for test"
+              />
+              {actionButton("send-test", "Send test message", { to: testPhone })}
+            </div>
+          </div>
+        </div>
+      </SettingsCard>
+
+      <SettingsCard>
+        <CardHeader
+          icon={<Code size={20} />}
+          title="Meta Conversions API"
+          description="Server-side copy of pixel events, deduplicated with the browser pixel"
+        />
+        <div className="space-y-6">
+          <ToggleSwitch
+            checked={!!capi.enabled}
+            onChange={() => setCapi({ enabled: !capi.enabled })}
+            label="Enable Conversions API"
+            description="Sends ViewContent, AddToCart, InitiateCheckout, AddPaymentInfo and Purchase from the server"
+          />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div>
+              <FieldLabel>Pixel ID</FieldLabel>
+              <input
+                className={INPUT_CLASS}
+                value={capi.pixelId || ""}
+                onChange={(e) => setCapi({ pixelId: e.target.value.trim() })}
+                placeholder="e.g. 1652826596040784"
+              />
+            </div>
+            <div>
+              <FieldLabel>Test Event Code (optional)</FieldLabel>
+              <input
+                className={INPUT_CLASS}
+                value={capi.testEventCode || ""}
+                onChange={(e) => setCapi({ testEventCode: e.target.value.trim() })}
+                placeholder="TEST12345 — clear after testing"
+              />
+            </div>
+          </div>
+          <div>
+            <FieldLabel>Conversions API Access Token</FieldLabel>
+            <div className="relative">
+              <input
+                type={showCapiToken ? "text" : "password"}
+                className={`${INPUT_CLASS} pr-12`}
+                value={capi.accessToken || ""}
+                onChange={(e) => setCapi({ accessToken: e.target.value })}
+                placeholder="Events Manager → Settings → Generate access token"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCapiToken(!showCapiToken)}
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                {showCapiToken ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {actionButton("test-capi", "Test connection")}
+          </div>
+        </div>
+      </SettingsCard>
+
+      {result && (
+        <div
+          className={`rounded-xl p-4 text-xs flex items-start gap-2 ${
+            result.ok
+              ? "bg-green-50 text-green-800 border border-green-200"
+              : "bg-red-50 text-red-700 border border-red-200"
+          }`}
+        >
+          {result.ok ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <span className="break-all">{result.text}</span>
+        </div>
+      )}
+
+      <TabSaveButton saving={saving} onClick={onSave} label="Meta Business" />
+    </div>
+  );
+}
+
 export default function SettingsClient({
   initialSettings,
 }: {
@@ -176,6 +489,8 @@ export default function SettingsClient({
     socialMedia: initialSettings?.socialMedia || {},
     googleMyBusiness: initialSettings?.googleMyBusiness || {},
     trackingCodes: initialSettings?.trackingCodes || {},
+    whatsapp: initialSettings?.whatsapp || {},
+    metaCapi: initialSettings?.metaCapi || {},
   }));
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -196,6 +511,8 @@ export default function SettingsClient({
       socialMedia: initialSettings?.socialMedia || {},
       googleMyBusiness: initialSettings?.googleMyBusiness || {},
       trackingCodes: initialSettings?.trackingCodes || {},
+      whatsapp: initialSettings?.whatsapp || {},
+      metaCapi: initialSettings?.metaCapi || {},
     });
   }, [initialSettings]);
 
@@ -216,6 +533,7 @@ export default function SettingsClient({
     seo: "SEO & Metadata",
     reviews: "Google Reviews",
     tracking: "Tracking Codes",
+    meta: "Meta Business",
   };
 
   const handleSave = async (tab?: string) => {
@@ -1419,6 +1737,15 @@ export default function SettingsClient({
                 <TabSaveButton saving={saving} onClick={() => handleSave("tracking")} label="Tracking Codes" />
               </div>
             </SettingsCard>
+          )}
+
+          {activeTab === "meta" && (
+            <MetaBusinessTab
+              settings={settings}
+              setSettings={setSettings}
+              saving={saving}
+              onSave={() => handleSave("meta")}
+            />
           )}
 
         </motion.div>

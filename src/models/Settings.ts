@@ -107,6 +107,32 @@ const SettingsSchema = new Schema(
       yearsExcellence: { type: String, default: "25+" },
       bullets: [{ type: String, default: ["100% Natural Ingredients, No Preservatives", "Traditional Wood-Fired Baking Methods", "Daily Fresh Batches, Made with Love"] }]
     },
+    // Meta Business: WhatsApp Cloud API (order updates + abandoned checkout reminders)
+    whatsapp: {
+      enabled: { type: Boolean, default: false },
+      businessAccountId: { type: String, default: "" }, // WABA ID
+      phoneNumberId: { type: String, default: "" },
+      accessToken: { type: String, default: "" }, // encrypted
+      graphVersion: { type: String, default: "v23.0" },
+      orderConfirmation: {
+        enabled: { type: Boolean, default: true },
+        templateName: { type: String, default: "sn_order_confirmation" },
+        language: { type: String, default: "en" },
+      },
+      abandonedCheckout: {
+        enabled: { type: Boolean, default: true },
+        templateName: { type: String, default: "sn_checkout_reminder" },
+        language: { type: String, default: "en" },
+        delayMinutes: { type: Number, default: 60 },
+      },
+    },
+    // Meta Conversions API (server-side events, deduplicated with the browser pixel)
+    metaCapi: {
+      enabled: { type: Boolean, default: false },
+      pixelId: { type: String, default: "" },
+      accessToken: { type: String, default: "" }, // encrypted
+      testEventCode: { type: String, default: "" },
+    },
     trackingCodes: {
       headCode: { type: String, default: "" },  // Code injected inside <head>
       bodyStartCode: { type: String, default: "" },  // Code injected after <body>

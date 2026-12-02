@@ -504,8 +504,14 @@ export async function getSettingsData() {
     masked.payment.razorpayKeySecret = MASKED;
   if (masked.payment?.razorpayWebhookSecret)
     masked.payment.razorpayWebhookSecret = MASKED;
+  if (masked.payment?.phonepeClientSecret)
+    masked.payment.phonepeClientSecret = MASKED;
+  if (masked.payment?.phonepeWebhookPassword)
+    masked.payment.phonepeWebhookPassword = MASKED;
   if (masked.smtp?.password) masked.smtp.password = MASKED;
   if (masked.googleMyBusiness?.apiKey) masked.googleMyBusiness.apiKey = MASKED;
+  if (masked.whatsapp?.accessToken) masked.whatsapp.accessToken = MASKED;
+  if (masked.metaCapi?.accessToken) masked.metaCapi.accessToken = MASKED;
 
   return JSON.parse(JSON.stringify(masked));
 }

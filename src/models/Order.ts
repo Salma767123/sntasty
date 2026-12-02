@@ -19,7 +19,7 @@ const OrderSchema = new Schema(
     ],
     shippingAddress: {
       fullName: { type: String, required: true },
-      email: { type: String, required: true },
+      email: { type: String, default: "" }, // optional — phone is enough
       phone: { type: String, required: true },
       address: { type: String, required: true },
       city: { type: String, required: true },
@@ -69,6 +69,18 @@ const OrderSchema = new Schema(
     invoiceEmailSentAt: { type: Date },
     stockDecremented: { type: Boolean, default: false },
     couponApplied: { type: Boolean, default: false },
+    // Meta pixel / Conversions API: same event_id as the browser Purchase so Meta dedupes
+    metaEventId: { type: String },
+    metaTracking: {
+      fbp: String,
+      fbc: String,
+      ip: String,
+      userAgent: String,
+      sourceUrl: String,
+    },
+    metaPurchaseSent: { type: Boolean, default: false },
+    whatsappOptIn: { type: Boolean, default: false }, // customer ticked "updates on WhatsApp"
+    whatsappConfirmationSent: { type: Boolean, default: false },
   },
   {
     timestamps: true,
@@ -81,6 +93,7 @@ OrderSchema.index({ isPaid: 1, createdAt: -1 });
 OrderSchema.index({ status: 1 });
 OrderSchema.index({ user: 1, createdAt: -1 });
 OrderSchema.index({ "shippingAddress.email": 1 });
+OrderSchema.index({ "shippingAddress.phone": 1 });
 
 const Order = models.Order || model("Order", OrderSchema);
 

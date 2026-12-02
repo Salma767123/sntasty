@@ -7,7 +7,7 @@ import { encryptPassword, decryptPassword } from "@/lib/encryption";
 import { uploadToCloudinary } from "@/lib/cloudinary";
 import Razorpay from "razorpay";
 import { revalidateTag } from "next/cache";
-import { revalidatePublicData, CACHE_KEYS } from "@/lib/cache";
+import { revalidatePublicData, CACHE_KEYS, invalidateCache } from "@/lib/cache";
 
 const MASKED = "********";
 
@@ -52,6 +52,8 @@ export async function GET() {
       if (masked.smtp?.password) masked.smtp.password = MASKED;
       if (masked.googleMyBusiness?.apiKey)
         masked.googleMyBusiness.apiKey = MASKED;
+      if (masked.whatsapp?.accessToken) masked.whatsapp.accessToken = MASKED;
+      if (masked.metaCapi?.accessToken) masked.metaCapi.accessToken = MASKED;
       return NextResponse.json(masked);
     }
 
@@ -332,6 +334,19 @@ export async function POST(req: Request) {
       }
     }
 
+    // --- Meta Business tokens (WhatsApp + Conversions API) ---
+    // MASKED or empty keeps the saved token; a new value is encrypted.
+    for (const section of ["whatsapp", "metaCapi"] as const) {
+      const incoming = data[section]?.accessToken;
+      const saved = (existing as any)?.[section]?.accessToken;
+      if (!data[section]) continue; // section not sent — leave it untouched
+      if (incoming && incoming !== MASKED) {
+        data[section].accessToken = encryptPassword(incoming.trim());
+      } else {
+        data[section].accessToken = saved || "";
+      }
+    }
+
     // Safety net: never store base64 images in MongoDB
     if (data.logo && data.logo.startsWith("data:")) delete data.logo;
     if (data.favicon && data.favicon.startsWith("data:")) delete data.favicon;
@@ -359,7 +374,10 @@ export async function POST(req: Request) {
     if (response.smtp?.password) response.smtp.password = MASKED;
     if (response.googleMyBusiness?.apiKey)
       response.googleMyBusiness.apiKey = MASKED;
+    if (response.whatsapp?.accessToken) response.whatsapp.accessToken = MASKED;
+    if (response.metaCapi?.accessToken) response.metaCapi.accessToken = MASKED;
 
+    invalidateCache("meta-capi-config");
     revalidatePublicData([CACHE_KEYS.SEO, CACHE_KEYS.NAVBAR, CACHE_KEYS.SETTINGS_PUBLIC]);
     revalidateTag("seo-settings", "default");
     revalidateTag("navbar-data", "default");

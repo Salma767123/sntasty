@@ -1,12 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { authClient } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import Script from "next/script";
 import Navbar from "@/components/Navbar";
-import Footer from "@/components/Footer";
 import {
   MapPin,
   CreditCard,
@@ -42,6 +41,53 @@ import {
   calcShippingForWeight,
   findShippingRateForState,
 } from "@/lib/shipping";
+import {
+  newEventId,
+  savePendingPurchase,
+  trackPixel,
+} from "@/lib/fbpixel";
+import PaymentLogos from "@/components/PaymentLogos";
+
+const CHECKOUT_MODE_KEY = "sn_checkout_mode";
+
+const INDIAN_STATES = [
+  "Andhra Pradesh",
+  "Arunachal Pradesh",
+  "Assam",
+  "Bihar",
+  "Chhattisgarh",
+  "Goa",
+  "Gujarat",
+  "Haryana",
+  "Himachal Pradesh",
+  "Jharkhand",
+  "Karnataka",
+  "Kerala",
+  "Madhya Pradesh",
+  "Maharashtra",
+  "Manipur",
+  "Meghalaya",
+  "Mizoram",
+  "Nagaland",
+  "Odisha",
+  "Punjab",
+  "Rajasthan",
+  "Sikkim",
+  "Tamil Nadu",
+  "Telangana",
+  "Tripura",
+  "Uttar Pradesh",
+  "Uttarakhand",
+  "West Bengal",
+  "Andaman and Nicobar Islands",
+  "Chandigarh",
+  "Dadra and Nagar Haveli and Daman and Diu",
+  "Delhi",
+  "Jammu and Kashmir",
+  "Ladakh",
+  "Lakshadweep",
+  "Puducherry",
+];
 
 export default function CheckoutClient({
   initialSettings,
@@ -56,7 +102,40 @@ export default function CheckoutClient({
 }) {
   const { data: session, isPending: status } = authClient.useSession();
   const router = useRouter();
-  const { cartItems, cartTotal, clearCart } = useCart();
+  const {
+    cartItems: cartItemsAll,
+    cartTotal: cartTotalAll,
+    clearCart,
+    buyNowItem,
+    clearBuyNow,
+  } = useCart();
+  // "Buy It Now" (?buynow=1) checks out only that item, leaving the cart untouched
+  const [isBuyNow, setIsBuyNow] = useState(false);
+  useEffect(() => {
+    setIsBuyNow(
+      new URLSearchParams(window.location.search).get("buynow") === "1",
+    );
+  }, []);
+  const buyNowActive = isBuyNow && !!buyNowItem;
+  const cartItems = buyNowActive ? [buyNowItem!] : cartItemsAll;
+  const cartTotal = buyNowActive
+    ? buyNowItem!.price * buyNowItem!.qty
+    : cartTotalAll;
+  const finishCheckout = () => (buyNowActive ? clearBuyNow() : clearCart());
+
+  // Fire InitiateCheckout once, after the cart has loaded
+  const initiateCheckoutSent = useRef(false);
+  useEffect(() => {
+    if (initiateCheckoutSent.current || cartItems.length === 0) return;
+    initiateCheckoutSent.current = true;
+    trackPixel("InitiateCheckout", {
+      content_ids: cartItems.map((item) => item._id),
+      num_items: cartItems.reduce((n, item) => n + item.qty, 0),
+      value: cartTotal,
+      currency: "INR",
+    });
+  }, [cartItems, cartTotal]);
+
   const [loading, setLoading] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState("prepaid");
   const activeGateway: "razorpay" | "phonepe" | "both" =
@@ -77,6 +156,92 @@ export default function CheckoutClient({
   });
 
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [pincodeLookup, setPincodeLookup] = useState(false);
+  // Opt-in for WhatsApp order updates + a reminder if checkout isn't completed
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
+
+  // Auto-fill city and state from a valid 6-digit pincode
+  useEffect(() => {
+    const pin = address.pincode.trim();
+    if (!/^[1-9]\d{5}$/.test(pin)) return;
+    let active = true;
+    setPincodeLookup(true);
+    fetch(`/api/pincode/${pin}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d) return;
+        const state = INDIAN_STATES.find(
+          (st) => st.toLowerCase() === String(d.state).toLowerCase(),
+        );
+        setAddress((prev) =>
+          prev.pincode.trim() !== pin
+            ? prev
+            : {
+                ...prev,
+                city: prev.city || d.city || "",
+                state: state || prev.state,
+              },
+        );
+        setFieldErrors((prev) => ({ ...prev, city: "", state: "" }));
+      })
+      .catch(() => {})
+      .finally(() => active && setPincodeLookup(false));
+    return () => {
+      active = false;
+    };
+  }, [address.pincode]);
+
+  // Save the checkout (with consent) so an unpaid cart can get one WhatsApp reminder
+  const abandonedSnapshot = JSON.stringify({
+    consent: whatsappConsent,
+    phone: address.phone,
+    name: address.fullName,
+    email: address.email,
+    items: cartItems.map((i) => [i._id, i.uom, i.qty, i.price]),
+  });
+  useEffect(() => {
+    const phone = address.phone.replace(/\D/g, "").slice(-10);
+    let savedId: string | null = null;
+    try {
+      savedId = sessionStorage.getItem("sn_abandoned_id");
+    } catch {}
+    if (!/^[6-9]\d{9}$/.test(phone) || cartItems.length === 0) return;
+    if (!whatsappConsent && !savedId) return;
+
+    const timer = setTimeout(() => {
+      fetch("/api/checkout/abandoned", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: savedId,
+          phone,
+          name: address.fullName,
+          email: address.email,
+          consent: whatsappConsent,
+          total: itemsPrice,
+          items: cartItems.map((i) => ({
+            productId: i._id,
+            name: i.name,
+            price: i.price,
+            qty: i.qty,
+            uom: i.uom,
+            image: i.image,
+          })),
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.id) {
+            try {
+              sessionStorage.setItem("sn_abandoned_id", d.id);
+            } catch {}
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [abandonedSnapshot]);
 
   const [appliedCoupon, setAppliedCoupon] = useState<{
     code: string;
@@ -270,14 +435,25 @@ export default function CheckoutClient({
   // Check if shipping is available for selected location
   const isShippingAvailable = shippingPrice !== null;
 
+  // Coupons customers can actually use — the "Available Coupons" box hides when empty
+  const visibleCoupons = (initialCoupons || []).filter(
+    (c) =>
+      c.isActive &&
+      c.displayInCheckout &&
+      (!c.expiresAt || new Date(c.expiresAt) > new Date()) &&
+      (c.usageLimit === undefined || (c.usedCount || 0) < c.usageLimit),
+  );
+  // Only block payment once a state is chosen and we can't ship there
+  const deliveryBlocked = !!address.state && !isShippingAvailable;
+
   const totalPrice = Math.max(
     0,
     itemsPrice + (shippingPrice || 0) - discountAmount,
   );
 
   const applyCouponCode = async (code: string) => {
-    if (!session?.user && !address.email.trim()) {
-      toast.error("Please enter your email address before applying a coupon.");
+    if (!session?.user && !address.email.trim() && !address.phone.trim()) {
+      toast.error("Please enter your phone number before applying a coupon.");
       return;
     }
     try {
@@ -289,6 +465,7 @@ export default function CheckoutClient({
           code: code.trim(),
           orderAmount: itemsPrice,
           guestEmail: !session?.user ? address.email : undefined,
+          guestPhone: !session?.user ? address.phone : undefined,
         }),
       });
 
@@ -351,6 +528,23 @@ export default function CheckoutClient({
       return;
     }
 
+    const purchaseEventId = newEventId("purchase");
+    const contentIds = cartItems.map((item) => item._id);
+    trackPixel("AddPaymentInfo", {
+      content_ids: contentIds,
+      value: totalPrice,
+      currency: "INR",
+    });
+    savePendingPurchase({
+      eventID: purchaseEventId,
+      value: totalPrice,
+      contentIds,
+      numItems: cartItems.reduce((n, item) => n + item.qty, 0),
+    });
+    try {
+      localStorage.setItem(CHECKOUT_MODE_KEY, buyNowActive ? "buynow" : "cart");
+    } catch {}
+
     setLoading(true);
     try {
       // Prepare order data (will be sent to server only after payment succeeds)
@@ -381,6 +575,8 @@ export default function CheckoutClient({
         totalPrice,
         couponCode: appliedCoupon?.code || null,
         discount: discountAmount,
+        metaEventId: purchaseEventId,
+        whatsappOptIn: whatsappConsent,
       };
 
       // === PhonePe Flow ===
@@ -504,7 +700,7 @@ export default function CheckoutClient({
                   console.warn("Failed to save address to profile (order succeeded)");
                 }
               }
-              clearCart();
+              finishCheckout();
               window.location.href = "/orders/success";
             } else {
               const verifyData = await verifyRes.json();
@@ -796,19 +992,19 @@ export default function CheckoutClient({
                   {/* Email */}
                   <div>
                     <label className="text-sm font-semibold text-gray-700 block mb-2">
-                      Email Address <span className="text-red-500">*</span>
+                      Email Address{" "}
+                      <span className="text-gray-400 font-normal">(optional)</span>
                     </label>
                     <div className="relative">
                       <Mail className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
                       <input
                         type="email"
-                        required
                         value={address.email}
                         onChange={(e) => {
                           setAddress({ ...address, email: e.target.value });
                           setFieldErrors((prev) => ({ ...prev, email: "" }));
                         }}
-                        placeholder="your@email.com"
+                        placeholder="For invoice by email"
                         className={`w-full border-2 ${fieldErrors.email ? "border-red-300" : "border-gray-200"} rounded-xl py-3 pl-12 pr-4 outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all text-sm bg-gray-50 focus:bg-white`}
                       />
                       <FormError message={fieldErrors.email} />
@@ -893,12 +1089,20 @@ export default function CheckoutClient({
                         required
                         value={address.pincode}
                         onChange={(e) => {
-                          setAddress({ ...address, pincode: e.target.value });
+                          setAddress({
+                            ...address,
+                            pincode: e.target.value.replace(/\D/g, ""),
+                          });
                           setFieldErrors((prev) => ({ ...prev, pincode: "" }));
                         }}
-                        placeholder="6-digit pincode"
+                        inputMode="numeric"
+                        maxLength={6}
+                        placeholder="6-digit pincode (fills city & state)"
                         className={`w-full border-2 ${fieldErrors.pincode ? "border-red-300" : "border-gray-200"} rounded-xl py-3 pl-12 pr-4 outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all text-sm bg-gray-50 focus:bg-white`}
                       />
+                      {pincodeLookup && (
+                        <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-gray-400" />
+                      )}
                       <FormError message={fieldErrors.pincode} />
                     </div>
                   </div>
@@ -920,42 +1124,11 @@ export default function CheckoutClient({
                         className={`w-full border-2 ${fieldErrors.state ? "border-red-300" : "border-gray-200"} rounded-xl py-3 pl-12 pr-10 outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all text-sm bg-gray-50 focus:bg-white appearance-none`}
                       >
                         <option value="">Select State</option>
-                        <option value="Andhra Pradesh">Andhra Pradesh</option>
-                        <option value="Arunachal Pradesh">Arunachal Pradesh</option>
-                        <option value="Assam">Assam</option>
-                        <option value="Bihar">Bihar</option>
-                        <option value="Chhattisgarh">Chhattisgarh</option>
-                        <option value="Goa">Goa</option>
-                        <option value="Gujarat">Gujarat</option>
-                        <option value="Haryana">Haryana</option>
-                        <option value="Himachal Pradesh">Himachal Pradesh</option>
-                        <option value="Jharkhand">Jharkhand</option>
-                        <option value="Karnataka">Karnataka</option>
-                        <option value="Kerala">Kerala</option>
-                        <option value="Madhya Pradesh">Madhya Pradesh</option>
-                        <option value="Maharashtra">Maharashtra</option>
-                        <option value="Manipur">Manipur</option>
-                        <option value="Meghalaya">Meghalaya</option>
-                        <option value="Mizoram">Mizoram</option>
-                        <option value="Nagaland">Nagaland</option>
-                        <option value="Odisha">Odisha</option>
-                        <option value="Punjab">Punjab</option>
-                        <option value="Rajasthan">Rajasthan</option>
-                        <option value="Sikkim">Sikkim</option>
-                        <option value="Tamil Nadu">Tamil Nadu</option>
-                        <option value="Telangana">Telangana</option>
-                        <option value="Tripura">Tripura</option>
-                        <option value="Uttar Pradesh">Uttar Pradesh</option>
-                        <option value="Uttarakhand">Uttarakhand</option>
-                        <option value="West Bengal">West Bengal</option>
-                        <option value="Andaman and Nicobar Islands">Andaman and Nicobar Islands</option>
-                        <option value="Chandigarh">Chandigarh</option>
-                        <option value="Dadra and Nagar Haveli and Daman and Diu">Dadra and Nagar Haveli and Daman and Diu</option>
-                        <option value="Delhi">Delhi</option>
-                        <option value="Jammu and Kashmir">Jammu and Kashmir</option>
-                        <option value="Ladakh">Ladakh</option>
-                        <option value="Lakshadweep">Lakshadweep</option>
-                        <option value="Puducherry">Puducherry</option>
+                        {INDIAN_STATES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
                       </select>
                       <ChevronDown size={18} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                       <FormError message={fieldErrors.state} />
@@ -1025,6 +1198,20 @@ export default function CheckoutClient({
               </div>
 
               <div className="p-5 md:p-8 space-y-4">
+                {/* WhatsApp updates opt-in */}
+                <label className="flex items-start gap-3 p-4 rounded-xl border border-gray-200 bg-gray-50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={whatsappConsent}
+                    onChange={(e) => setWhatsappConsent(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-primary flex-shrink-0"
+                  />
+                  <span className="text-xs text-gray-600 leading-relaxed">
+                    Send me order updates on WhatsApp, and a reminder if I
+                    don&apos;t complete this order.
+                  </span>
+                </label>
+
                 {/* Online Payment Option */}
                 <label
                   className={`group flex items-start gap-4 p-6 rounded-xl border-2 cursor-pointer transition-all ${paymentMethod === "prepaid"
@@ -1276,8 +1463,10 @@ export default function CheckoutClient({
                       Shipping
                     </span>
                     {shippingPrice === null ? (
-                      <span className="text-red-500 font-semibold text-xs">
-                        {address.state ? "Not Available" : "Select State"}
+                      <span
+                        className={`font-semibold text-xs ${address.state ? "text-red-500" : "text-gray-500"}`}
+                      >
+                        {address.state ? "Not Available" : "Enter pincode"}
                       </span>
                     ) : (
                       <span
@@ -1334,24 +1523,13 @@ export default function CheckoutClient({
 
                     {/* Available Coupons List */}
                     {!appliedCoupon &&
-                      initialCoupons &&
-                      initialCoupons.length > 0 && (
+                      visibleCoupons.length > 0 && (
                         <div className="space-y-2">
                           <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">
                             Available Coupons
                           </p>
                           <div className="flex flex-wrap gap-2">
-                            {initialCoupons
-                              .filter(
-                                (c) =>
-                                  c.isActive &&
-                                  c.displayInCheckout &&
-                                  (!c.expiresAt ||
-                                    new Date(c.expiresAt) > new Date()) &&
-                                  (c.usageLimit === undefined ||
-                                    (c.usedCount || 0) < c.usageLimit),
-                              )
-                              .map((coupon) => (
+                            {visibleCoupons.map((coupon) => (
                                 <button
                                   key={coupon._id}
                                   onClick={() => applyCouponCode(coupon.code)}
@@ -1422,7 +1600,7 @@ export default function CheckoutClient({
                   {/* CTA Button */}
                   <button
                     onClick={makePayment}
-                    disabled={loading || !isShippingAvailable}
+                    disabled={loading || deliveryBlocked}
                     className="w-full bg-gradient-to-r from-primary to-primary-dark hover:from-primary-dark hover:to-primary text-white py-4 rounded-xl flex items-center justify-center gap-3 font-bold text-base transition-all shadow-lg hover:shadow-xl active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed group"
                   >
                     {loading ? (
@@ -1430,7 +1608,7 @@ export default function CheckoutClient({
                         <Loader2 className="animate-spin" size={20} />
                         Processing...
                       </>
-                    ) : !isShippingAvailable ? (
+                    ) : deliveryBlocked ? (
                       <>
                         Delivery Not Available
                       </>
@@ -1482,12 +1660,12 @@ export default function CheckoutClient({
 
           <button
             onClick={makePayment}
-            disabled={loading || !isShippingAvailable}
+            disabled={loading || deliveryBlocked}
             className="w-full bg-primary text-white py-4 rounded-xl font-black uppercase tracking-widest text-sm shadow-xl flex items-center justify-center gap-3 active:scale-[0.98] transition-all disabled:opacity-50"
           >
             {loading ? (
               <Loader2 className="animate-spin" size={20} />
-            ) : !isShippingAvailable ? (
+            ) : deliveryBlocked ? (
               <>
                 Delivery Not Available
               </>
@@ -1568,8 +1746,6 @@ export default function CheckoutClient({
 
       {/* Spacer for Floating Summary on Mobile */}
       <div className="h-32 lg:hidden" />
-
-      <Footer />
     </main>
   );
 }

@@ -3,6 +3,7 @@
 import { CartProvider } from "@/context/CartContext";
 import { WishlistProvider } from "@/context/WishlistContext";
 import { Toaster } from "react-hot-toast";
+import PixelRouteTracker from "@/components/PixelRouteTracker";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
@@ -27,6 +28,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
             },
           }}
         />
+        <PixelRouteTracker />
         {children}
       </WishlistProvider>
     </CartProvider>

@@ -9,7 +9,15 @@ import { useCart } from "@/context/CartContext";
 function PhonePeCallbackContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { clearCart } = useCart();
+  const { clearCart, clearBuyNow } = useCart();
+  // Set by checkout before redirecting: "buynow" orders must not clear the cart
+  const [isBuyNow] = useState(() => {
+    try {
+      return localStorage.getItem("sn_checkout_mode") === "buynow";
+    } catch {
+      return false;
+    }
+  });
   const orderId = searchParams.get("orderId");
   const mtid = searchParams.get("mtid");
 
@@ -50,7 +58,8 @@ function PhonePeCallbackContent() {
         if (cancelled) return;
 
         if (res.ok && data.success) {
-          clearCart();
+          if (isBuyNow) clearBuyNow();
+          else clearCart();
           setStatus("success");
           successRedirectId = setTimeout(() => {
             if (!cancelled) router.replace("/orders/success");
@@ -100,7 +109,7 @@ function PhonePeCallbackContent() {
       if (pendingTimeoutId) clearTimeout(pendingTimeoutId);
       if (successRedirectId) clearTimeout(successRedirectId);
     };
-  }, [mtid, orderId, router, clearCart]);
+  }, [mtid, orderId, router, clearCart, clearBuyNow, isBuyNow]);
 
   return (
     <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 via-white to-gray-50 px-4">
@@ -157,10 +166,10 @@ function PhonePeCallbackContent() {
             <p className="text-sm text-gray-500 mb-6">{message}</p>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
               <Link
-                href="/checkout"
+                href={isBuyNow ? "/checkout?buynow=1" : "/checkout"}
                 className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-primary text-white font-bold text-sm hover:bg-primary-dark transition-colors"
               >
-                <ArrowLeft size={16} /> Try Again
+                <ArrowLeft size={16} /> Retry Payment
               </Link>
               <Link
                 href="/shop"
