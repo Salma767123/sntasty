@@ -87,6 +87,21 @@ export async function POST(req: Request) {
       );
     }
 
+    // Idempotency guard: the Razorpay checkout handler callback can fire more than once
+    // for the same payment (double-click, browser back/forward replay, SDK retry). If an
+    // order for this payment already exists, return it instead of creating a duplicate
+    // (which would otherwise double-fire stock decrement, emails, and Meta Purchase events).
+    const existingOrder = await Order.findOne({
+      "paymentResult.id": razorpay_payment_id,
+    });
+    if (existingOrder) {
+      return NextResponse.json({
+        success: true,
+        message: "Payment already verified and order created",
+        orderId: existingOrder._id,
+      });
+    }
+
     // Signature valid — now create the order in the database
     const {
       orderItems,
@@ -202,6 +217,21 @@ export async function POST(req: Request) {
       orderId: createdOrder._id,
     });
   } catch (error: any) {
+    // Duplicate key on paymentResult.id means another concurrent call already created
+    // the order for this payment (the findOne check above isn't itself atomic) — treat
+    // as success rather than a failure, and avoid double-running side effects.
+    if (error?.code === 11000) {
+      const existing = await Order.findOne({
+        "paymentResult.id": error?.keyValue?.["paymentResult.id"],
+      }).catch(() => null);
+      if (existing) {
+        return NextResponse.json({
+          success: true,
+          message: "Payment already verified and order created",
+          orderId: existing._id,
+        });
+      }
+    }
     console.error("Payment Verification Error:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

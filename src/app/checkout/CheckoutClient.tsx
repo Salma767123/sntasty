@@ -111,13 +111,15 @@ export default function CheckoutClient({
     setBuyNow,
     clearBuyNow,
   } = useCart();
-  // "Buy It Now" (?buynow=1) checks out only that item, leaving the cart untouched
-  const [isBuyNow, setIsBuyNow] = useState(false);
-  useEffect(() => {
-    setIsBuyNow(
+  // "Buy It Now" (?buynow=1) checks out only that item, leaving the cart untouched.
+  // Resolved synchronously (lazy initializer, not a useEffect) so the InitiateCheckout
+  // effect below never sees a stale "false" on its first run and fires with the whole
+  // cart instead of just the buy-now item.
+  const [isBuyNow] = useState(
+    () =>
+      typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("buynow") === "1",
-    );
-  }, []);
+  );
   const buyNowActive = isBuyNow && !!buyNowItem;
   const cartItems = buyNowActive ? [buyNowItem!] : cartItemsAll;
   const cartTotal = buyNowActive
@@ -710,6 +712,7 @@ export default function CheckoutClient({
         return;
       }
 
+      const handlerRanRef = { current: false };
       const options = {
         key: rzpOrder.key,
         amount: rzpOrder.amount,
@@ -720,6 +723,10 @@ export default function CheckoutClient({
           "Authentic South Indian Delicacies",
         order_id: rzpOrder.id,
         handler: async function (response: any) {
+          // Razorpay can invoke this callback more than once for the same payment
+          // (e.g. SDK retry) — guard against sending a second verify request.
+          if (handlerRanRef.current) return;
+          handlerRanRef.current = true;
           // Payment succeeded — verify and create order in DB
           try {
             const verifyRes = await fetch("/api/payments/verify", {

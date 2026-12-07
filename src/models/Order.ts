@@ -94,6 +94,9 @@ OrderSchema.index({ status: 1 });
 OrderSchema.index({ user: 1, createdAt: -1 });
 OrderSchema.index({ "shippingAddress.email": 1 });
 OrderSchema.index({ "shippingAddress.phone": 1 });
+// Prevents duplicate orders for the same gateway payment (e.g. a Razorpay handler
+// callback firing twice) — sparse so orders without a paymentResult.id are unaffected.
+OrderSchema.index({ "paymentResult.id": 1 }, { unique: true, sparse: true });
 
 const Order = models.Order || model("Order", OrderSchema);
 
