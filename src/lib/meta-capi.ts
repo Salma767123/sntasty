@@ -8,8 +8,8 @@ import connectDB from "@/lib/mongodb";
 import Settings from "@/models/Settings";
 import { decryptPassword } from "@/lib/encryption";
 import { cached } from "@/lib/cache";
-import { toInternationalPhone } from "@/lib/order-contact";
 import { META_GRAPH_BASE } from "@/lib/meta-graph";
+import { normalizeMatch, type MatchInput } from "@/lib/meta-match";
 
 const GRAPH_VERSION = "v23.0";
 
@@ -38,13 +38,7 @@ export async function getCapiConfig(): Promise<CapiConfig | null> {
 const sha256 = (v: string) =>
   crypto.createHash("sha256").update(v.trim().toLowerCase()).digest("hex");
 
-export interface CapiUserData {
-  email?: string;
-  phone?: string;
-  name?: string;
-  city?: string;
-  state?: string;
-  pincode?: string;
+export interface CapiUserData extends MatchInput {
   ip?: string;
   userAgent?: string;
   fbp?: string;
@@ -52,18 +46,11 @@ export interface CapiUserData {
 }
 
 function buildUserData(u: CapiUserData) {
-  const data: Record<string, any> = { country: [sha256("in")] };
-  if (u.email) data.em = [sha256(u.email)];
-  const phone = toInternationalPhone(u.phone);
-  if (phone) data.ph = [sha256(phone)];
-  if (u.name) {
-    const [first, ...rest] = u.name.trim().split(/\s+/);
-    if (first) data.fn = [sha256(first)];
-    if (rest.length) data.ln = [sha256(rest.join(" "))];
-  }
-  if (u.city) data.ct = [sha256(u.city.replace(/\s+/g, ""))];
-  if (u.state) data.st = [sha256(u.state.replace(/\s+/g, ""))];
-  if (u.pincode) data.zp = [sha256(u.pincode)];
+  const match = normalizeMatch(u);
+  const data: Record<string, any> = {};
+  for (const [key, value] of Object.entries(match)) data[key] = [sha256(value)];
+  // Same value the browser pixel sends as external_id (see setPixelUser)
+  if (match.ph) data.external_id = [sha256(match.ph)];
   if (u.ip) data.client_ip_address = u.ip;
   if (u.userAgent) data.client_user_agent = u.userAgent;
   if (u.fbp) data.fbp = u.fbp;
@@ -115,7 +102,13 @@ export async function sendCapiEvent(
 
 function readCookie(header: string | null, name: string) {
   const m = (header || "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
-  return m ? decodeURIComponent(m[1]) : undefined;
+  if (!m) return undefined;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    // A damaged cookie must never break the payment routes that call this
+    return undefined;
+  }
 }
 
 // Browser identifiers Meta uses to match a server event to the pixel visitor
@@ -123,7 +116,8 @@ export function getRequestTracking(req: Request) {
   const cookie = req.headers.get("cookie");
   return {
     fbp: readCookie(cookie, "_fbp"),
-    fbc: readCookie(cookie, "_fbc"),
+    // sn_fbc: our own copy built from the ad's fbclid when the pixel didn't set _fbc
+    fbc: readCookie(cookie, "_fbc") || readCookie(cookie, "sn_fbc"),
     ip:
       req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
       req.headers.get("x-real-ip") ||

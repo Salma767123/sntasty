@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2, CheckCircle2, XCircle, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useCart } from "@/context/CartContext";
+import { clearPendingPurchase } from "@/lib/fbpixel";
 
 function PhonePeCallbackContent() {
   const router = useRouter();
@@ -89,6 +90,9 @@ function PhonePeCallbackContent() {
           return;
         }
 
+        // Only when PhonePe itself reported the payment as not successful — an error
+        // while checking leaves the outcome unknown, so the saved data is kept.
+        if (res.ok) clearPendingPurchase();
         setStatus("failed");
         setMessage(
           data.message ||

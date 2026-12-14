@@ -43,7 +43,9 @@ import {
 } from "@/lib/shipping";
 import {
   newEventId,
+  saveMatchUser,
   savePendingPurchase,
+  setPixelUser,
   trackPixel,
 } from "@/lib/fbpixel";
 import PaymentLogos from "@/components/PaymentLogos";
@@ -182,20 +184,9 @@ export default function CheckoutClient({
       .catch(() => {});
   }, [cartItemsAll, buyNowItem, replaceCart, setBuyNow, clearBuyNow]);
 
-  // Fire InitiateCheckout once, after the cart has loaded
-  const initiateCheckoutSent = useRef(false);
-  useEffect(() => {
-    if (initiateCheckoutSent.current || cartItems.length === 0) return;
-    initiateCheckoutSent.current = true;
-    trackPixel("InitiateCheckout", {
-      content_ids: cartItems.map((item) => item._id),
-      num_items: cartItems.reduce((n, item) => n + item.qty, 0),
-      value: cartTotal,
-      currency: "INR",
-    });
-  }, [cartItems, cartTotal]);
-
   const [loading, setLoading] = useState(false);
+  // Set the instant Pay is pressed; `loading` only turns on after the async checks
+  const payLock = useRef(false);
   const [paymentMethod, setPaymentMethod] = useState("prepaid");
   const activeGateway: "razorpay" | "phonepe" | "both" =
     initialSettings?.payment?.activeGateway || "razorpay";
@@ -318,6 +309,7 @@ export default function CheckoutClient({
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [saveAddress, setSaveAddress] = useState(true);
   const [addressLabel, setAddressLabel] = useState("Home");
+  const [addressesLoaded, setAddressesLoaded] = useState(false);
 
   // Redirect admin users away from checkout — admins should not use the customer flow
   useEffect(() => {
@@ -350,11 +342,50 @@ export default function CheckoutClient({
         })
         .catch(() => {
           setShowAddressForm(true);
-        });
+        })
+        .finally(() => setAddressesLoaded(true));
     } else {
       setShowAddressForm(true);
     }
   }, [session, status]);
+
+  // Customer details sent (hashed) with the checkout events so Meta can match the buyer
+  const matchUser = () => ({
+    email: address.email,
+    phone: address.phone,
+    name: address.fullName,
+    city: address.city,
+    state: address.state,
+    pincode: address.pincode,
+  });
+
+  // Fire InitiateCheckout once, after the cart has loaded. A logged-in customer's saved
+  // address is waited for (3s at most) so the event can carry their details; a guest has
+  // typed nothing yet, so theirs goes out without.
+  const initiateCheckoutSent = useRef(false);
+  const [matchWaitOver, setMatchWaitOver] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setMatchWaitOver(true), 3000);
+    return () => clearTimeout(timer);
+  }, []);
+  const isCustomer = !!session?.user && (session.user as any).role !== "admin";
+  const matchReady = matchWaitOver || (!status && (!isCustomer || addressesLoaded));
+  useEffect(() => {
+    if (initiateCheckoutSent.current || cartItems.length === 0 || !matchReady) return;
+    initiateCheckoutSent.current = true;
+    trackPixel(
+      "InitiateCheckout",
+      {
+        content_ids: cartItems.map((item) => item._id),
+        num_items: cartItems.reduce((n, item) => n + item.qty, 0),
+        value: cartTotal,
+        currency: "INR",
+      },
+      undefined,
+      matchUser(),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartItems, cartTotal, matchReady]);
 
   const selectAddress = (addr: any) => {
     setSelectedAddressId(addr._id);
@@ -550,10 +581,18 @@ export default function CheckoutClient({
     }
   };
 
+  // One press = one payment attempt (one AddPaymentInfo, one gateway order)
   const makePayment = async () => {
-    // Prevent double-submit while a payment flow is already in progress
-    if (loading) return;
+    if (loading || payLock.current) return;
+    payLock.current = true;
+    try {
+      await startPayment();
+    } finally {
+      payLock.current = false;
+    }
+  };
 
+  const startPayment = async () => {
     const validation = validateForm(checkoutSchema, address);
     if (!validation.success) {
       setFieldErrors(validation.errors);
@@ -587,19 +626,24 @@ export default function CheckoutClient({
       return;
     }
 
-    const purchaseEventId = newEventId("purchase");
     const contentIds = cartItems.map((item) => item._id);
-    trackPixel("AddPaymentInfo", {
-      content_ids: contentIds,
-      value: totalPrice,
-      currency: "INR",
-    });
-    savePendingPurchase({
-      eventID: purchaseEventId,
+    const customer = matchUser();
+    await setPixelUser(customer);
+    saveMatchUser(customer);
+    trackPixel(
+      "AddPaymentInfo",
+      { content_ids: contentIds, value: totalPrice, currency: "INR" },
+      newEventId("api"),
+      customer,
+    );
+    // Read on /orders/success for the browser Purchase. Its event_id is
+    // "purchase_<orderId>" — the same ID the server sends — so it is saved once the
+    // order exists.
+    const pendingPurchase = {
       value: totalPrice,
       contentIds,
       numItems: cartItems.reduce((n, item) => n + item.qty, 0),
-    });
+    };
     try {
       localStorage.setItem(CHECKOUT_MODE_KEY, buyNowActive ? "buynow" : "cart");
     } catch {}
@@ -634,7 +678,6 @@ export default function CheckoutClient({
         totalPrice,
         couponCode: appliedCoupon?.code || null,
         discount: discountAmount,
-        metaEventId: purchaseEventId,
         whatsappOptIn: whatsappConsent,
       };
 
@@ -653,6 +696,13 @@ export default function CheckoutClient({
             toast.error(ppData.error || "PhonePe payment initiation failed");
             setLoading(false);
             return;
+          }
+
+          if (ppData.orderId) {
+            savePendingPurchase({
+              eventID: `purchase_${ppData.orderId}`,
+              ...pendingPurchase,
+            });
           }
 
           // Save address if user opted to BEFORE redirect
@@ -740,7 +790,15 @@ export default function CheckoutClient({
               }),
             });
 
+            const verifyData = await verifyRes.json().catch(() => ({}));
+
             if (verifyRes.ok) {
+              if (verifyData.orderId) {
+                savePendingPurchase({
+                  eventID: `purchase_${verifyData.orderId}`,
+                  ...pendingPurchase,
+                });
+              }
               // Save address if user opted to and it's a new address (consistent with PhonePe flow)
               if (saveAddress && showAddressForm && session?.user) {
                 try {
@@ -767,7 +825,6 @@ export default function CheckoutClient({
               finishCheckout();
               window.location.href = "/orders/success";
             } else {
-              const verifyData = await verifyRes.json();
               toast.error(
                 `Payment verification failed: ${verifyData.error || "Unknown error"}`,
               );

@@ -7,7 +7,7 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { authClient } from "@/lib/auth-client";
 import { useEffect } from "react";
-import { takePendingPurchase, trackPixel } from "@/lib/fbpixel";
+import { setPixelUser, takeMatchUser, takePendingPurchase, trackPixel } from "@/lib/fbpixel";
 
 export default function SuccessPage() {
     const { data: session } = authClient.useSession();
@@ -16,18 +16,22 @@ export default function SuccessPage() {
     // removed once read so a page refresh doesn't count the order twice.
     useEffect(() => {
         const purchase = takePendingPurchase();
+        const user = takeMatchUser();
         if (!purchase) return;
-        trackPixel(
-            "Purchase",
-            {
-                content_ids: purchase.contentIds,
-                content_type: "product",
-                num_items: purchase.numItems,
-                value: purchase.value,
-                currency: "INR",
-            },
-            purchase.eventID,
-        );
+        (async () => {
+            if (user) await setPixelUser(user);
+            trackPixel(
+                "Purchase",
+                {
+                    content_ids: purchase.contentIds,
+                    content_type: "product",
+                    num_items: purchase.numItems,
+                    value: purchase.value,
+                    currency: "INR",
+                },
+                purchase.eventID,
+            );
+        })();
     }, []);
 
     return (
